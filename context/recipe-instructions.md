@@ -116,7 +116,7 @@ amplifier tool invoke recipes operation=validate recipe_path=my-recipe.yaml
 Recipes are declarative YAML workflows that provide:
 - **Orchestration** - Coordinate multiple agents in sequence or parallel
 - **Resumability** - Automatic checkpointing; resume if interrupted
-- **Approval Gates** - Pause for human review at critical checkpoints
+- **Approval Gates** - Pause for user or delegated-agent review at critical checkpoints
 - **Context Flow** - Results from each step available to subsequent steps
 
 ## When to Use Recipes
@@ -124,7 +124,7 @@ Recipes are declarative YAML workflows that provide:
 **Use recipes when:**
 - Tasks have multiple sequential steps requiring different agents
 - The workflow will be repeated (worth encoding as reusable YAML)
-- Human approval checkpoints are needed between phases
+- User or delegated-agent approval checkpoints are needed between phases
 - Work might be interrupted and needs resumption
 - Context must accumulate across agent handoffs
 
@@ -144,6 +144,13 @@ Recipes are declarative YAML workflows that provide:
 | `approvals` | Show pending approval gates |
 | `approve/deny` | Respond to approval gates |
 
+Agents may approve on the user's behalf within delegated scope; escalate when
+confidence requires user feedback, not merely because a gate exists.
+An `approve` call alone proves neither human identity nor delegated authority.
+The legacy history reason `"Approved by user"` is compatibility wording, not
+human attestation; structured provenance records the observed path with unknown
+actor/delegation when the host supplies no trusted identity.
+
 ## Recipe Paths
 
 The `recipe_path` parameter supports `@bundle:path` format for referencing recipes within bundles. Prefer this format over absolute paths for portability. See the `recipes` tool description for examples.
@@ -154,7 +161,7 @@ Reach for a worked example before writing a recipe from scratch — they live in
 
 - `simple-analysis-recipe.yaml` — basic sequential workflow
 - `code-review-recipe.yaml` — multi-stage review with conditional execution
-- `dependency-upgrade-staged-recipe.yaml` — workflow with human approval gates
+- `dependency-upgrade-staged-recipe.yaml` — workflow with user or delegated-agent approval gates
 
 For the complete catalog, read `recipes:docs/EXAMPLES_CATALOG.md`.
 

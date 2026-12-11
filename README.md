@@ -12,7 +12,7 @@ The Recipes Bundle provides a tool and agents for creating, executing, and manag
 - **Agent delegation** - Each step spawns a sub-agent with specific capabilities
 - **State persistence** - Sessions automatically checkpoint for resumability
 - **Context accumulation** - Later steps access earlier results via `{{variable}}` syntax
-- **Approval gates** - Pause for human review between stages with a stage's `approval:` block
+- **Approval gates** - Pause for user or delegated-agent review between stages with a stage's `approval:` block
 - **Foreach loops** - Iterate over collections with parallel execution support
 
 **Use cases:**
@@ -208,7 +208,11 @@ steps:
 
 ### Approval Gates
 
-Pause for human review. An approval gate belongs to a **stage**, so the recipe
+Pause for user or delegated-agent review. Agents may approve on the user's
+behalf within their delegated scope, escalating when uncertainty needs user
+feedback rather than requiring attention at every gate. Calling `approve`
+records a decision; it does not by itself attest to a human or delegated actor.
+An approval gate belongs to a **stage**, so the recipe
 uses `stages:` rather than flat `steps:`:
 
 ```yaml

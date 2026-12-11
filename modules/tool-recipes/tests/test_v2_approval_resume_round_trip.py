@@ -282,6 +282,12 @@ class TestGatedV2RecipeCanBeFinished:
             {"session_id": session_id, "stage_name": "discovery"}
         )
         assert approved.success is True, approved.error
+        gate_id = tool._gate_session(session_id, project)
+        provenance = tool.session_manager.load_state(gate_id, project)["approval_history"][-1]["provenance"]
+        assert provenance == approved.approval_provenance
+        assert provenance["actor"] == provenance["delegation"] == "unknown"
+        assert provenance["requested_session_id"] == provenance["run_session_id"] == session_id
+        assert provenance["gate_session_id"] == gate_id
 
         resumed = await tool._resume_recipe({"session_id": session_id})
         assert resumed.success is True, resumed.error
@@ -290,6 +296,7 @@ class TestGatedV2RecipeCanBeFinished:
         assert resumed.output["status"] == "paused_for_approval"
         assert resumed.output["stage_name"] == "audits"
         assert resumed.output["session_id"] == session_id
+        assert tool.session_manager.load_state(gate_id, project)["approval_history"][0]["provenance"] == provenance
 
         approved2 = await tool._approve_stage(
             {"session_id": session_id, "stage_name": "audits"}

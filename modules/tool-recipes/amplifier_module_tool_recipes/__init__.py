@@ -71,6 +71,7 @@ from .runner_adapter import validate_v2_recipe
 from .runner_adapter import warn_legacy_recipe
 from .session import ApprovalStatus
 from .session import SessionManager
+from .session import decision_provenance
 from .shutdown import BackgroundBaseline
 from .shutdown import DrainReport
 from .shutdown import attach_shutdown_warning
@@ -385,7 +386,7 @@ class RecipesTool:
 
     @property
     def description(self) -> str:
-        return """Execute multi-step AI agent recipes (workflows). Recipes are declarative YAML specifications with sequential execution and state persistence, agent delegation with context accumulation, automatic checkpointing for resumability, error handling and retry logic, and approval gates for human-in-loop (staged) recipes.
+        return """Execute multi-step AI agent recipes (workflows). Recipes are declarative YAML specifications with sequential execution and state persistence, agent delegation with context accumulation, automatic checkpointing for resumability, error handling and retry logic, and approval gates for user or delegated-agent review (staged recipes).
 
 Operations:
 - execute - run a recipe from a YAML file (recipe_path + optional context).
@@ -441,7 +442,7 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
                 },
                 "message": {
                     "type": "string",
-                    "description": "Optional message from the user when approving (e.g., 'merge', 'pr'). Made available to subsequent steps as {{_approval_message}}.",
+                    "description": "Optional message when approving, from a user or delegated agent (e.g., 'merge', 'pr'). Made available to subsequent steps as {{_approval_message}}; not proof of actor identity.",
                 },
                 "immediate": {
                     "type": "boolean",
@@ -1918,6 +1919,55 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
         )
         return str(owner)
 
+    def _decision_provenance(
+        self, operation: str, requested_session_id: str, run_session_id: str, gate_session_id: str
+    ) -> dict[str, Any]:
+        """Record routing facts, not model-supplied identity or delegation."""
+        provenance = decision_provenance(
+            f"recipes.{operation}", "explicit",
+            requested_session_id=requested_session_id,
+            run_session_id=run_session_id,
+            gate_session_id=gate_session_id,
+        )
+        # The host's session is not the recipe session named in tool input.
+        # Even when present, its id tells us nothing about who approved.
+        try:
+            session = getattr(self.coordinator, "session", None)
+            caller_id = getattr(session, "session_id", None)
+        except Exception:  # An optional observation must not block a decision.
+            caller_id = None
+        if isinstance(caller_id, str) and caller_id:
+            provenance["caller_session_id"] = caller_id
+        return provenance
+
+    @staticmethod
+    def _forwarded_decision_provenance(
+        state: dict[str, Any], session_id: str, status: ApprovalStatus
+    ) -> dict[str, Any]:
+        """Carry the parent's recorded path; old state has unknown origin."""
+        stage = state.get("pending_approval_stage")
+        history = state.get("approval_history", [])
+        if stage is None and history:
+            # Denial clears a child's pending gate before recursing. Its last
+            # recorded decision still names the stage actually forwarded.
+            stage = history[-1].get("stage")
+        origin = None
+        for entry in reversed(history):
+            if entry.get("stage") == stage and entry.get("status") == status.value:
+                origin = entry.get("provenance")
+                break
+        return decision_provenance(
+            (
+                "recipes._forward_approval"
+                if status == ApprovalStatus.APPROVED
+                else "recipes._forward_denial"
+            ),
+            "parent_forward",
+            source_session_id=session_id,
+            source_stage=stage,
+            origin=origin,
+        )
+
     async def _approve_stage(self, input: dict[str, Any]) -> ToolResult:
         """Approve a stage to continue execution."""
         session_id = input.get("session_id")
@@ -1950,6 +2000,7 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
         # id -- the one `execute` reported and `resume` re-enters. Reporting
         # the engine's id here is what forced the caller to juggle two.
         run_session_id = self._run_session(session_id, project_path)
+        requested_session_id = session_id
         session_id = self._gate_session(session_id, project_path)
 
         # Check if there's a pending approval for this stage
@@ -1969,6 +2020,9 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
             )
 
         try:
+            provenance = self._decision_provenance(
+                "approve", requested_session_id, run_session_id, session_id
+            )
             # Set approval status
             self.session_manager.set_stage_approval_status(
                 session_id=session_id,
@@ -1976,6 +2030,7 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
                 stage_name=stage_name,
                 status=ApprovalStatus.APPROVED,
                 reason="Approved by user",
+                provenance=provenance,
             )
 
             # Store the approval message in session state so the executor
@@ -2011,7 +2066,9 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
                     f"Stage '{stage_name}' approved. Use 'resume' operation with "
                     f"session_id {run_session_id} to continue execution."
                 )
-            return ToolResult(success=True, output=output)
+            result = ToolResult(success=True, output=output)
+            object.__setattr__(result, "approval_provenance", provenance)
+            return result
         except Exception as e:
             return ToolResult(
                 success=False,
@@ -2046,6 +2103,7 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
 
         # One id in, one id out -- see _approve_stage (recipes-3f6).
         run_session_id = self._run_session(session_id, project_path)
+        requested_session_id = session_id
         session_id = self._gate_session(session_id, project_path)
 
         # Check if there's a pending approval for this stage
@@ -2065,6 +2123,9 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
             )
 
         try:
+            provenance = self._decision_provenance(
+                "deny", requested_session_id, run_session_id, session_id
+            )
             # Set denial status
             self.session_manager.set_stage_approval_status(
                 session_id=session_id,
@@ -2072,6 +2133,7 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
                 stage_name=stage_name,
                 status=ApprovalStatus.DENIED,
                 reason=reason,
+                provenance=provenance,
             )
 
             # Forward denial to child session if one is pending
@@ -2095,7 +2157,9 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
             }
             if session_id != run_session_id:
                 output["gate_session_id"] = session_id
-            return ToolResult(success=True, output=output)
+            result = ToolResult(success=True, output=output)
+            object.__setattr__(result, "approval_provenance", provenance)
+            return result
         except Exception as e:
             return ToolResult(
                 success=False,
@@ -2134,6 +2198,7 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
             stage_name=child_stage_name,
             status=ApprovalStatus.APPROVED,
             reason="Approved by user",
+            provenance=self._forwarded_decision_provenance(state, session_id, ApprovalStatus.APPROVED),
         )
 
         # Propagate _approval_message into child state
@@ -2184,6 +2249,7 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
             stage_name=child_stage_name,
             status=ApprovalStatus.DENIED,
             reason=reason,
+            provenance=self._forwarded_decision_provenance(state, session_id, ApprovalStatus.DENIED),
         )
 
         # Clear the child's pending approval

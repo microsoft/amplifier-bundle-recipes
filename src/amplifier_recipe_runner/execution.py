@@ -52,6 +52,7 @@ fabricated success (lib Core 8).
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import json
 import uuid
 from collections.abc import Iterator
@@ -1846,6 +1847,12 @@ class RunStateStore:
             "approvals": approvals.to_mapping(),
             "engine_state": engine_state.to_mapping() if engine_state is not None else None,
         }
+        # Audit observations are not verdicts and never enter recipe context.
+        # Keep them through checkpoints/resume without changing the ledger's
+        # legacy shape or the behaviour of state written before history existed.
+        previous = self.load() or {}
+        if "approval_history" in previous:
+            payload["approval_history"] = previous["approval_history"]
         try:
             self._root.mkdir(parents=True, exist_ok=True)
             self._path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -1854,12 +1861,32 @@ class RunStateStore:
             # failed one; the run's own result is still reported honestly.
             pass
 
-    def record_decision(self, stage: str, *, approved: bool, message: str | None = None) -> None:
-        """Record a human verdict for ``stage``, for a later process to read."""
+    def record_decision(
+        self, stage: str, *, approved: bool, message: str | None = None,
+        entrypoint: str = "RunStateStore.record_decision",
+    ) -> None:
+        """Record a verdict for a later process, without claiming an actor.
+
+        ``entrypoint`` is supplied by the calling adapter, not a CLI option or
+        an identity assertion. The API exposes no trusted actor/delegation
+        identity; the message and invocation alone cannot provide one.
+        """
         data = self.load() or {}
         approvals = ApprovalLedger.from_mapping(data.get("approvals"))
         approvals.record(stage, approved=approved, message=message)
         data["approvals"] = approvals.to_mapping()
+        data.setdefault("approval_history", []).append({
+            "stage": stage,
+            "status": "approved" if approved else "denied",
+            "timestamp": datetime.datetime.now().isoformat(),
+            "provenance": {
+                "schema_version": 1,
+                "actor": "unknown",
+                "delegation": "unknown",
+                "entrypoint": entrypoint,
+                "mechanism": "explicit",
+            },
+        })
         self._root.mkdir(parents=True, exist_ok=True)
         self._path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 

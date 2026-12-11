@@ -385,7 +385,7 @@ Recipes support two execution modes. You must choose one mode per recipe - they 
 ### Flat Mode (Sequential Steps)
 
 **When to use:**
-- Simple workflows without human checkpoints
+- Simple workflows without approval checkpoints
 - Automated processes that should run without interruption
 - Development and testing scenarios
 
@@ -416,7 +416,7 @@ steps:
 ### Staged Mode (Multi-Stage with Approval Gates)
 
 **When to use:**
-- High-stakes operations requiring human oversight
+- High-stakes operations requiring review by a user or delegated agent
 - Workflows where you want to review results before continuing
 - Processes with distinct phases that need sign-off
 - Situations where you might want to stop execution between phases
@@ -457,7 +457,38 @@ stages:
 
 ### Approval Gates
 
-Approval gates provide human-in-loop checkpoints between stages.
+Approval gates provide decision checkpoints for users or delegated agents.
+Agents may approve on the user's behalf within their delegated scope and
+escalate when confidence needs user feedback. A gate does not mandate human
+attention, forbid agent approval, or add a new authorization boundary.
+
+**Decision provenance:** `approve` and `deny` remain model-callable. A call
+records a decision, but the tool entrypoint alone identifies neither a human
+nor an agent and proves no delegation. With the current host interfaces,
+structured provenance records `actor: "unknown"` and `delegation: "unknown"`.
+Model-supplied `approved_by`, `is_human`, identity claims in `message`/`reason`,
+and the target recipe's `session_id` are not identity evidence.
+
+New entries in `state.json`'s `approval_history` include a versioned
+`provenance` object recording the observed entrypoint and mechanism
+(`explicit`, `parent_forward`, `timeout_default`, or `state_api`). Tool
+decisions also record the requested, run and gate session ids and, when
+available from the coordinator, the caller session id. These are routing facts,
+not actor identities. Child forwarding retains its source session/stage and
+the parent's recorded provenance as `origin`; missing historical provenance
+stays unknown (`origin: null`), never inferred from a legacy reason.
+Timeout provenance names the configured default and timeout without changing
+either. The legacy `"Approved by user"` reason string remains unchanged for
+consumers; it is compatibility wording, **not human attestation**.
+
+The same provenance object is available beside successful tool decisions as
+`result.approval_provenance`, never inside `ToolResult.output`. Serialized
+legacy outputs remain unchanged. Old state without provenance remains readable;
+absence means unknown, not human-approved. The standalone runner records
+explicit API/CLI decisions in `engine-state.json`'s `approval_history` and
+retains that history through checkpoints/resume, separate from its verdict
+ledger. No new actor identity input or mandatory human/authentication gate
+is introduced.
 
 **Configuration:**
 ```yaml
@@ -496,8 +527,8 @@ stages — this stage has produced none yet.
    (after the stage's steps by default; before its first step with
    `when: "before_stage"`)
 2. **Tool returns status:** `paused_for_approval` with session_id and stage_name
-3. **User reviews** → Decides to approve or deny
-4. **User approves/denies:**
+3. **User or delegated agent reviews** → Decides to approve or deny
+4. **User or delegated agent approves/denies:**
    ```bash
    # Approve and continue
    amplifier run "approve recipe session <session-id> stage <stage-name>"
@@ -536,7 +567,7 @@ approval:
 
 | Consideration | Flat Mode | Staged Mode |
 |--------------|-----------|-------------|
-| Human oversight needed? | No | Yes |
+| Review checkpoint needed? | No | Yes (user or delegated agent) |
 | Can pause between phases? | No (only on error) | Yes (approval gates) |
 | Complexity | Simple | More complex |
 | Use case | Automation, development | Production, high-stakes ops |
@@ -544,7 +575,7 @@ approval:
 
 **Migration path:**
 - Start with flat mode for simplicity
-- Upgrade to staged mode when human oversight becomes necessary
+- Upgrade to staged mode when review checkpoints become necessary
 - Version bump: Changing from flat to staged is a breaking change (major version)
 
 ---

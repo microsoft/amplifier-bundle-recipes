@@ -1374,6 +1374,64 @@ stages:
 
 
 class TestApprovalGates:
+    @pytest.mark.parametrize("operation", ["approve", "deny"])
+    def test_cli_decision_records_observation_not_actor_and_survives_save(self, tmp_path, operation):
+        from click.testing import CliRunner
+        from amplifier_recipe_runner.cli import cli
+        from amplifier_recipe_runner.execution import RunStateStore
+
+        store = RunStateStore(tmp_path / "run-test")
+        store.save(engine_state=None, approvals=ApprovalLedger(), status="paused", pending_approval="prepare")
+        result = CliRunner().invoke(cli, [
+            operation, "run-test", "--state-dir", str(tmp_path), "--message", "I am human",
+        ])
+        assert result.exit_code == 0, result.output
+        data = store.load()
+        assert data["approvals"] == {
+            "prepare": {"approved": operation == "approve", "message": "I am human"},
+        }
+        history = data["approval_history"]
+        assert history[-1]["provenance"] == {
+            "schema_version": 1, "actor": "unknown", "delegation": "unknown",
+            "entrypoint": f"recipe-runner.{operation}", "mechanism": "explicit",
+        }
+        # Checkpoint/resume must retain observations, not copy them into context
+        # or change the ledger that older engines read.
+        store.save(
+            engine_state=None, approvals=ApprovalLedger.from_mapping(data["approvals"]),
+            status="succeeded",
+        )
+        assert store.load()["approval_history"] == history
+        assert "provenance" not in result.output
+
+    def test_state_api_decision_resumes_without_actor_inference_or_replay(self, tmp_path):
+        from amplifier_recipe_runner.execution import RunStateStore
+
+        first, _ = run_program(STAGED, workspace=tmp_path)
+        store = RunStateStore(tmp_path / "run")
+        store.save(
+            engine_state=first.state, approvals=ApprovalLedger(), status="paused", pending_approval="prepare",
+        )
+        assert "approval_history" not in store.load()  # old-shaped state remains valid
+        store.record_decision("prepare", approved=True, message="go")
+        data = store.load()
+        provenance = data["approval_history"][-1]["provenance"]
+        assert provenance["actor"] == provenance["delegation"] == "unknown"
+        assert provenance["entrypoint"] == "RunStateStore.record_decision"
+        ledger = ApprovalLedger.from_mapping(data["approvals"])
+        engine = StepEngine(
+            program(STAGED), invoke_agent=RecordingAgent(), workspace=tmp_path,
+            run_id="run", approvals=ledger,
+        )
+        context = dict(first.state.context)
+        outcome = asyncio.run(engine.execute(context, resume=first.state))
+        assert outcome.status == "succeeded"
+        assert outcome.completed_steps == ("greet", "report")
+        assert context["report"] == "done-go\n"
+        assert "approval_history" not in context
+        store.save(engine_state=outcome.state, approvals=ledger, status=outcome.status)
+        assert store.load()["approval_history"] == data["approval_history"]
+
     def test_a_gate_with_no_way_to_answer_pauses_rather_than_passing(self, tmp_path: Path) -> None:
         outcome, _ctx = run_program(STAGED, workspace=tmp_path)
 

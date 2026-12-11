@@ -5,6 +5,7 @@ import json
 import logging
 import shutil
 import uuid
+from copy import deepcopy
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,24 @@ from .steps_log import STEPS_LOG_FILENAME
 from .steps_log import StepLog
 
 logger = logging.getLogger(__name__)
+
+
+def decision_provenance(entrypoint: str, mechanism: str, **observations: Any) -> dict[str, Any]:
+    """Describe an observed decision path, never infer who authorized it.
+
+    No trusted actor identity is exposed by the current tool/runner interfaces.
+    In particular, a tool call or a session id is not evidence of a human,
+    an agent, or delegation. Callers supply only observations made in code,
+    never identity claims taken from tool arguments or approval messages.
+    """
+    return {
+        **observations,
+        "schema_version": 1,
+        "actor": "unknown",
+        "delegation": "unknown",
+        "entrypoint": entrypoint,
+        "mechanism": mechanism,
+    }
 
 
 class ApprovalStatus(str, Enum):
@@ -187,6 +206,19 @@ class SessionManager:
         session_dir = self.get_session_dir(session_id, project_path)
         state_file = session_dir / "state.json"
 
+        # Executors rebuild checkpoints from execution context. Audit history
+        # belongs to the session, not that context: retain it when a checkpoint
+        # omits it, without restoring pending gates or altering verdicts.
+        if "approval_history" not in state and state_file.exists():
+            try:
+                with open(state_file, encoding="utf-8") as f:
+                    previous = json.load(f)
+                if "approval_history" in previous:
+                    state = {**state, "approval_history": previous["approval_history"]}
+            except (OSError, json.JSONDecodeError):
+                # An unreadable old checkpoint has no recoverable provenance.
+                pass
+
         # Write with retry (cloud sync issues)
         with open(state_file, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2, ensure_ascii=False)
@@ -323,6 +355,8 @@ class SessionManager:
         stage_name: str,
         status: ApprovalStatus,
         reason: str | None = None,
+        *,
+        provenance: dict[str, Any] | None = None,
     ) -> None:
         """Set approval status for a specific stage.
 
@@ -332,6 +366,8 @@ class SessionManager:
             stage_name: Name of the stage
             status: New approval status
             reason: Optional reason (e.g., denial reason)
+            provenance: Observed decision path, not an authorization credential.
+                Missing provenance is explicitly unknown, including old callers.
         """
         state = self.load_state(session_id, project_path)
 
@@ -349,6 +385,11 @@ class SessionManager:
                 "status": status.value,
                 "timestamp": datetime.datetime.now().isoformat(),
                 "reason": reason,
+                "provenance": (
+                    deepcopy(provenance) if provenance is not None else decision_provenance(
+                        "SessionManager.set_stage_approval_status", "state_api"
+                    )
+                ),
             }
         )
 
@@ -490,17 +531,28 @@ class SessionManager:
         if elapsed >= timeout:
             stage_name = approval_info["stage_name"]
             default = approval_info.get("approval_default", "deny")
+            provenance = decision_provenance(
+                "SessionManager.check_approval_timeout",
+                "timeout_default",
+                session_id=session_id,
+                default=default,
+                timeout_seconds=timeout,
+            )
 
             # Apply default action
             if default == "approve":
                 self.set_stage_approval_status(
-                    session_id, project_path, stage_name, ApprovalStatus.APPROVED, reason="Timeout - auto-approved"
+                    session_id, project_path, stage_name, ApprovalStatus.APPROVED,
+                    reason="Timeout - auto-approved",
+                    provenance=provenance,
                 )
                 self.clear_pending_approval(session_id, project_path)
                 return ApprovalStatus.APPROVED
 
             self.set_stage_approval_status(
-                session_id, project_path, stage_name, ApprovalStatus.TIMEOUT, reason="Timeout - auto-denied"
+                session_id, project_path, stage_name, ApprovalStatus.TIMEOUT,
+                reason="Timeout - auto-denied",
+                provenance=provenance,
             )
             self.clear_pending_approval(session_id, project_path)
             return ApprovalStatus.TIMEOUT
