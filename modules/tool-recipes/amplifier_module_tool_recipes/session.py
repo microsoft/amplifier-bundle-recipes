@@ -217,18 +217,23 @@ class SessionManager:
         session_dir = self.get_session_dir(session_id, project_path)
         state_file = session_dir / "state.json"
 
-        # Executors rebuild checkpoints from execution context. Audit history
-        # belongs to the session, not that context: retain it when a checkpoint
-        # omits it, without restoring pending gates or altering verdicts.
-        if "approval_history" not in state and state_file.exists():
-            try:
-                with open(state_file, encoding="utf-8") as f:
-                    previous = json.load(f)
-                if "approval_history" in previous:
-                    state = {**state, "approval_history": previous["approval_history"]}
-            except (OSError, json.JSONDecodeError):
-                # An unreadable old checkpoint has no recoverable provenance.
-                pass
+        # Checkpoints may omit history or carry a prefix captured before a
+        # later decision. Retain that observed append only; never merge other
+        # state, reorder divergent histories, or suppress a new caller append.
+        # This handles sequential snapshots, not simultaneous-writer races.
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                previous = json.load(f)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            # Optional audit recovery must not prevent an otherwise valid write.
+            previous = None
+        history = previous.get("approval_history") if isinstance(previous, dict) else None
+        incoming = state.get("approval_history")
+        if isinstance(history, list) and (
+            "approval_history" not in state
+            or isinstance(incoming, list) and history[:len(incoming)] == incoming
+        ):
+            state = {**state, "approval_history": history}
 
         # Write with retry (cloud sync issues)
         with open(state_file, "w", encoding="utf-8") as f:

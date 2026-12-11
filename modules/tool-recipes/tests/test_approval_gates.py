@@ -9,6 +9,7 @@ Tests cover:
 """
 
 import datetime
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -1064,6 +1065,83 @@ class TestApprovalMessageContext:
         assert entry["reason"] == "Approved by user"
         assert entry["provenance"]["entrypoint"] == "SessionManager.set_stage_approval_status"
         assert entry["provenance"]["actor"] == entry["provenance"]["delegation"] == "unknown"
+
+    @pytest.mark.parametrize("previous_bytes", [
+        b"{broken json", b"\xff", b"null", b"true", b"42",
+        b'"approval_history"', b'["approval_history"]',
+        b'{"approval_history": null}', b'{"approval_history": false}',
+        b'{"approval_history": 1}', b'{"approval_history": "not a list"}',
+        b'{"approval_history": {"stage": "old"}}',
+    ])
+    @pytest.mark.parametrize("has_history", [False, True])
+    def test_optional_history_read_cannot_break_writable_checkpoint(
+        self, session_manager, sample_recipe, temp_dir, previous_bytes, has_history
+    ):
+        session_id = session_manager.create_session(sample_recipe, temp_dir)
+        state_file = session_manager.get_session_dir(session_id, temp_dir) / "state.json"
+        state_file.write_bytes(previous_bytes)
+        checkpoint = {"status": "checkpoint", "context": {"current": True}}
+        if has_history:
+            checkpoint["approval_history"] = [{"stage": "current"}]
+        session_manager.save_state(session_id, temp_dir, checkpoint)
+        assert session_manager.load_state(session_id, temp_dir) == checkpoint
+
+    def test_optional_history_read_oserror_does_not_prevent_write(
+        self, session_manager, sample_recipe, temp_dir, monkeypatch
+    ):
+        import builtins
+
+        session_id = session_manager.create_session(sample_recipe, temp_dir)
+        real_open = builtins.open
+        state_file = session_manager.get_session_dir(session_id, temp_dir) / "state.json"
+
+        def deny_read(path, mode="r", **kwargs):
+            if path == state_file and mode == "r":
+                raise PermissionError("optional audit read unavailable")
+            return real_open(path, mode, **kwargs)
+
+        checkpoint = {"context": {"current": True}}
+        with monkeypatch.context() as patcher:
+            patcher.setattr(builtins, "open", deny_read)
+            session_manager.save_state(session_id, temp_dir, checkpoint)
+        assert session_manager.load_state(session_id, temp_dir) == checkpoint
+
+    @pytest.mark.parametrize("has_history", [False, True])
+    def test_sequential_stale_snapshot_retains_appended_history_only(
+        self, session_manager, sample_recipe, temp_dir, has_history
+    ):
+        session_id = session_manager.create_session(sample_recipe, temp_dir)
+        if has_history:
+            session_manager.set_stage_approval_status(
+                session_id, temp_dir, "earlier", ApprovalStatus.APPROVED
+            )
+        snapshot = session_manager.load_state(session_id, temp_dir)
+        # A decision is written after this snapshot was captured, before it is
+        # checkpointed. This is sequential stale-state coverage, not a race test.
+        session_manager.set_pending_approval(session_id, temp_dir, "planning", "Approve?", 0, "deny")
+        session_manager.set_stage_approval_status(
+            session_id, temp_dir, "planning", ApprovalStatus.APPROVED
+        )
+        observed = session_manager.load_state(session_id, temp_dir)["approval_history"]
+        snapshot.update({"status": "checkpoint", "context": {"new": True}})
+        original_snapshot = json.loads(json.dumps(snapshot))
+        session_manager.save_state(session_id, temp_dir, snapshot)
+        written = session_manager.load_state(session_id, temp_dir)
+        assert written == {**snapshot, "approval_history": observed}
+        assert "pending_approval_stage" not in written
+        assert written.get("stage_approvals", {}) == ({"earlier": "approved"} if has_history else {})
+        assert snapshot == original_snapshot  # carry-forward does not mutate the caller
+        session_manager.save_state(session_id, temp_dir, snapshot)
+        assert session_manager.load_state(session_id, temp_dir) == written  # no duplication
+
+    def test_divergent_history_is_not_reordered_or_fabricated(
+        self, session_manager, sample_recipe, temp_dir
+    ):
+        session_id = session_manager.create_session(sample_recipe, temp_dir)
+        session_manager.save_state(session_id, temp_dir, {"approval_history": [{"stage": "disk"}]})
+        checkpoint = {"approval_history": [{"stage": "replacement"}], "context": {}}
+        session_manager.save_state(session_id, temp_dir, checkpoint)
+        assert session_manager.load_state(session_id, temp_dir) == checkpoint
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("old_state", [False, True])

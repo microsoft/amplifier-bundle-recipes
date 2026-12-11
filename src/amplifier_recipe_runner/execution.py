@@ -1850,8 +1850,14 @@ class RunStateStore:
         # Audit observations are not verdicts and never enter recipe context.
         # Keep them through checkpoints/resume without changing the ledger's
         # legacy shape or the behaviour of state written before history existed.
-        previous = self.load() or {}
-        if "approval_history" in previous:
+        # load() guards JSON/read errors but its file probe can raise OSError
+        # and UTF-8 decoding can raise UnicodeDecodeError. Neither optional
+        # audit read may prevent a writable checkpoint from being saved.
+        try:
+            previous = self.load()
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            previous = None
+        if isinstance(previous, dict) and isinstance(previous.get("approval_history"), list):
             payload["approval_history"] = previous["approval_history"]
         try:
             self._root.mkdir(parents=True, exist_ok=True)

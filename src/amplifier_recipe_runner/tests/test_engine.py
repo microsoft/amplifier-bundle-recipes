@@ -1374,6 +1374,90 @@ stages:
 
 
 class TestApprovalGates:
+    @pytest.mark.parametrize("previous_bytes", [
+        b"{broken json", b"\xff", b"null", b"true", b"42",
+        b'"approval_history"', b'["approval_history"]',
+        b'{"approval_history": null}', b'{"approval_history": false}',
+        b'{"approval_history": 1}', b'{"approval_history": "not a list"}',
+        b'{"approval_history": {"stage": "old"}}',
+    ])
+    def test_run_checkpoint_ignores_unusable_optional_history(self, tmp_path, previous_bytes):
+        from amplifier_recipe_runner.execution import RunStateStore
+
+        store = RunStateStore(tmp_path)
+        store.path.write_bytes(previous_bytes)
+        store.save(
+            engine_state=ResumeState(context={"current": True}),
+            approvals=ApprovalLedger(), status="succeeded",
+        )
+        written = store.load()
+        assert "approval_history" not in written
+        assert written["status"] == "succeeded"
+        assert written["pending_approval"] is None
+        assert written["engine_state"]["context"] == {"current": True}
+
+    @pytest.mark.parametrize("history", [[], [{"stage": "old"}]])
+    def test_run_checkpoint_carries_only_list_history(self, tmp_path, history):
+        from amplifier_recipe_runner.execution import RunStateStore
+
+        store = RunStateStore(tmp_path)
+        store.path.write_text(json.dumps({
+            "approval_history": history, "status": "old", "pending_approval": "old-stage",
+            "engine_state": {"context": {"old": True}},
+        }))
+        store.save(
+            engine_state=ResumeState(context={"current": True}),
+            approvals=ApprovalLedger(), status="succeeded",
+        )
+        written = store.load()
+        assert written["approval_history"] == history
+        assert written["status"] == "succeeded"
+        assert written["pending_approval"] is None
+        assert written["engine_state"]["context"] == {"current": True}
+
+    def test_run_checkpoint_optional_load_oserror_does_not_prevent_write(self, tmp_path, monkeypatch):
+        from amplifier_recipe_runner.execution import RunStateStore
+
+        store = RunStateStore(tmp_path)
+        with monkeypatch.context() as patcher:
+            # load() also probes is_file() outside its own read exception guard.
+            patcher.setattr(Path, "is_file", lambda self: (_ for _ in ()).throw(OSError("unavailable")))
+            store.save(engine_state=None, approvals=ApprovalLedger(), status="succeeded")
+        assert store.load()["status"] == "succeeded"
+
+    def test_run_checkpoint_write_oserror_remains_best_effort(self, tmp_path, monkeypatch):
+        from amplifier_recipe_runner.execution import RunStateStore
+
+        store = RunStateStore(tmp_path)
+        monkeypatch.setattr(Path, "write_text", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("unwritable")))
+        store.save(engine_state=None, approvals=ApprovalLedger(), status="succeeded")
+
+    @pytest.mark.parametrize("has_history", [False, True])
+    def test_run_sequential_stale_snapshot_retains_appended_history_only(self, tmp_path, has_history):
+        from amplifier_recipe_runner.execution import RunStateStore
+
+        store = RunStateStore(tmp_path)
+        store.save(
+            engine_state=ResumeState(context={"current": True}), approvals=ApprovalLedger(),
+            status="paused", pending_approval="planning",
+        )
+        if has_history:
+            store.record_decision("earlier", approved=True)
+        snapshot = store.load()
+        store.record_decision("planning", approved=True)
+        observed = store.load()["approval_history"]
+        store.save(
+            engine_state=ResumeState.from_mapping(snapshot["engine_state"]),
+            approvals=ApprovalLedger.from_mapping(snapshot["approvals"]),
+            status="succeeded",
+        )
+        written = store.load()
+        assert written["approval_history"] == observed
+        assert written["status"] == "succeeded"
+        assert written["pending_approval"] is None
+        assert written["engine_state"] == snapshot["engine_state"]
+        assert written["approvals"] == snapshot["approvals"]  # no verdict merge
+
     @pytest.mark.parametrize("operation", ["approve", "deny"])
     def test_cli_decision_records_observation_not_actor_and_survives_save(self, tmp_path, operation):
         from click.testing import CliRunner
