@@ -7,7 +7,7 @@ You have access to the **recipes** tool for multi-step AI agent orchestration.
 **Use recipes when:**
 - Tasks have multiple sequential steps requiring different agents
 - The workflow will be repeated (worth encoding as reusable YAML)
-- Human approval checkpoints are needed between phases
+- User or delegated-agent approval checkpoints are needed between phases
 - Work might be interrupted and needs resumption
 
 **Use direct agent delegation when:**

@@ -457,38 +457,18 @@ stages:
 
 ### Approval Gates
 
-Approval gates provide decision checkpoints for users or delegated agents.
-Agents may approve on the user's behalf within their delegated scope and
-escalate when confidence needs user feedback. A gate does not mandate human
-attention, forbid agent approval, or add a new authorization boundary.
+Approval gates are workflow decision checkpoints for users or delegated agents.
+Agents may approve or deny on the user's behalf within their delegated
+authority, escalating when a decision exceeds that authority or requires the
+user's judgment. The presence of an approval gate does not by itself require
+human intervention, forbid agent approval, or establish a separate
+authorization boundary.
 
-**Decision provenance:** `approve` and `deny` remain model-callable. A call
-records a decision, but the tool entrypoint alone identifies neither a human
-nor an agent and proves no delegation. With the current host interfaces,
-structured provenance records `actor: "unknown"` and `delegation: "unknown"`.
-Model-supplied `approved_by`, `is_human`, identity claims in `message`/`reason`,
-and the target recipe's `session_id` are not identity evidence.
-
-New entries in `state.json`'s `approval_history` include a versioned
-`provenance` object recording the observed entrypoint and mechanism
-(`explicit`, `parent_forward`, `timeout_default`, or `state_api`). Tool
-decisions also record the requested, run and gate session ids and, when
-available from the coordinator, the caller session id. These are routing facts,
-not actor identities. Child forwarding retains its source session/stage and
-the parent's recorded provenance as `origin`; missing historical provenance
-stays unknown (`origin: null`), never inferred from a legacy reason.
-Timeout provenance names the configured default and timeout without changing
-either. The legacy `"Approved by user"` reason string remains unchanged for
-consumers; it is compatibility wording, **not human attestation**.
-
-The same provenance object is available beside successful tool decisions as
-`result.approval_provenance`, never inside `ToolResult.output`. Serialized
-legacy outputs remain unchanged. Old state without provenance remains readable;
-absence means unknown, not human-approved. The standalone runner records
-explicit API/CLI decisions in `engine-state.json`'s `approval_history` and
-retains that history through checkpoints/resume, separate from its verdict
-ledger. No new actor identity input or mandatory human/authentication gate
-is introduced.
+`approve` and `deny` remain model-callable and record a workflow decision
+without independently authenticating the decision-maker or proving delegation;
+authorization remains the responsibility of the host and its policies. Legacy
+history reason strings such as `"Approved by user"` are preserved for
+compatibility and are not authenticated evidence of human participation.
 
 **Configuration:**
 ```yaml

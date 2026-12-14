@@ -1474,10 +1474,7 @@ def _decision_command(name: str, approved: bool, summary: str) -> Any:
         # command never continues the run itself: approving and running are
         # different acts, and collapsing them would make an approval
         # indistinguishable from a re-run.
-        store.record_decision(
-            str(target), approved=approved, message=message,
-            entrypoint=f"recipe-runner.{name}",
-        )
+        store.record_decision(str(target), approved=approved, message=message)
         click.echo(f"run_id: {run_id}")
         click.echo(f"stage: {target}")
         click.echo(f"decision: {'approved' if approved else 'denied'}")

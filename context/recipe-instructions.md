@@ -144,12 +144,9 @@ Recipes are declarative YAML workflows that provide:
 | `approvals` | Show pending approval gates |
 | `approve/deny` | Respond to approval gates |
 
-Agents may approve on the user's behalf within delegated scope; escalate when
-confidence requires user feedback, not merely because a gate exists.
-An `approve` call alone proves neither human identity nor delegated authority.
-The legacy history reason `"Approved by user"` is compatibility wording, not
-human attestation; structured provenance records the observed path with unknown
-actor/delegation when the host supplies no trusted identity.
+Agents may approve or deny on the user's behalf within their delegated
+authority. Escalate when a decision exceeds that authority or requires the
+user's judgment, not merely because a gate exists.
 
 ## Recipe Paths
 

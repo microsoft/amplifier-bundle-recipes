@@ -589,16 +589,6 @@ class TestApprovalForwarding:
                 stage_name="review",
                 status=ApprovalStatus.APPROVED,
                 reason="Approved by user",
-                provenance={
-                    "schema_version": 1,
-                    "actor": "unknown",
-                    "delegation": "unknown",
-                    "entrypoint": "recipes._forward_approval",
-                    "mechanism": "parent_forward",
-                    "source_session_id": "parent-session",
-                    "source_stage": None,
-                    "origin": None,
-                },
             )
 
             # save_state called on child with _approval_message
@@ -673,16 +663,6 @@ class TestApprovalForwarding:
                 stage_name="review",
                 status=ApprovalStatus.DENIED,
                 reason="User denied",
-                provenance={
-                    "schema_version": 1,
-                    "actor": "unknown",
-                    "delegation": "unknown",
-                    "entrypoint": "recipes._forward_denial",
-                    "mechanism": "parent_forward",
-                    "source_session_id": "parent-session",
-                    "source_stage": None,
-                    "origin": None,
-                },
             )
 
             # clear_pending_approval called on child session

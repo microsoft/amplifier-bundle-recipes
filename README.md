@@ -208,10 +208,10 @@ steps:
 
 ### Approval Gates
 
-Pause for user or delegated-agent review. Agents may approve on the user's
-behalf within their delegated scope, escalating when uncertainty needs user
-feedback rather than requiring attention at every gate. Calling `approve`
-records a decision; it does not by itself attest to a human or delegated actor.
+Pause for user or delegated-agent review. Agents may approve or deny on the
+user's behalf within their delegated authority, escalating when a decision
+exceeds that authority or requires the user's judgment rather than pausing for
+human attention at every gate.
 An approval gate belongs to a **stage**, so the recipe
 uses `stages:` rather than flat `steps:`:
 
