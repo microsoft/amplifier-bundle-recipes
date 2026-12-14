@@ -10,7 +10,7 @@ What these tests hold:
 * **Byte pin** -- the shipped description is byte-identical to a vendored copy
   (`data/recipes_description.v1.txt`).  Any edit to the string is a red test,
   not a silent regrowth.
-* **Char budget** -- 1,181 chars, and the arithmetic behind that number is
+* **Char budget** -- 1,198 chars, and the arithmetic behind that number is
   stated below rather than asserted as a bare figure.
 * **Rule survival** -- every operation the input schema accepts is named in the
   description, and the `@recipes:examples/code-review.yaml` bundle pointer
@@ -25,8 +25,10 @@ DIVERGENCE FROM THE UPSTREAM ARTIFACT, STATED ON PURPOSE.
 `engine_info` operation was added to this tool *after* that measurement, so the
 1,020-char artifact does not mention it -- a genuine fidelity loss at today's
 head, caught by re-verification rather than inherited from zc6t's table.  It is
-restored here at +161 chars.  `test_pin_is_zc6t_v1_plus_one_restoration` holds
-that this is the *only* divergence, so neither vendored file can drift quietly.
+restored here at +161 chars. Approval wording now includes delegated-agent
+review (+17 chars), rather than implying human-only approval.
+`test_pin_is_zc6t_v1_plus_documented_updates` holds exactly those two changes;
+the historical zc6t artifact remains unmodified.
 """
 
 from __future__ import annotations
@@ -46,8 +48,13 @@ PINNED = (DATA / "recipes_description.v1.txt").read_text(encoding="utf-8")
 #: zc6t's shipped artifact, unmodified. The base the pin is derived from.
 ZC6T_V1 = (DATA / "recipes_description.zc6t-v1-1020.txt").read_text(encoding="utf-8")
 
-#: 1,020 (zc6t v1) + 161 (the `engine_info` restoration) = 1,181.
-CHAR_BUDGET = 1_181
+#: 1,020 (zc6t v1) + 161 (`engine_info`) + 17 (delegated review) = 1,198.
+CHAR_BUDGET = 1_198
+
+APPROVAL_WORDING = (
+    "human-in-loop (staged) recipes",
+    "user or delegated-agent review (staged recipes)",
+)
 
 #: Pre-change size of this description at today's head, for the record. The
 #: budget must stay strictly under it or the change bought nothing.
@@ -101,17 +108,18 @@ def test_description_within_char_budget() -> None:
 def test_char_budget_arithmetic_holds() -> None:
     assert len(ZC6T_V1) == 1_020
     assert len(PINNED) == CHAR_BUDGET
-    assert len(PINNED) - len(ZC6T_V1) == 161
+    assert len(APPROVAL_WORDING[1]) - len(APPROVAL_WORDING[0]) == 17
+    assert len(PINNED) - len(ZC6T_V1) == 161 + 17
 
 
-def test_pin_is_zc6t_v1_plus_one_restoration() -> None:
-    """The pin is zc6t's artifact plus exactly one restored line, nothing else."""
+def test_pin_is_zc6t_v1_plus_documented_updates() -> None:
+    """The pin is zc6t plus the restored line and delegated-review wording."""
     anchor = (
         "- cancel - cancel a running session (session_id; `immediate: true` "
         "does not wait for the current step).\n"
     )
     assert anchor in ZC6T_V1
-    assert ZC6T_V1.replace(anchor, anchor + RESTORED_LINE, 1) == PINNED
+    assert ZC6T_V1.replace(anchor, anchor + RESTORED_LINE, 1).replace(*APPROVAL_WORDING, 1) == PINNED
 
 
 @pytest.mark.parametrize("operation", _schema_operations())

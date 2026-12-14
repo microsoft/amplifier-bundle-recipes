@@ -385,7 +385,7 @@ Recipes support two execution modes. You must choose one mode per recipe - they 
 ### Flat Mode (Sequential Steps)
 
 **When to use:**
-- Simple workflows without human checkpoints
+- Simple workflows without approval checkpoints
 - Automated processes that should run without interruption
 - Development and testing scenarios
 
@@ -416,7 +416,7 @@ steps:
 ### Staged Mode (Multi-Stage with Approval Gates)
 
 **When to use:**
-- High-stakes operations requiring human oversight
+- High-stakes operations requiring review by a user or delegated agent
 - Workflows where you want to review results before continuing
 - Processes with distinct phases that need sign-off
 - Situations where you might want to stop execution between phases
@@ -457,7 +457,18 @@ stages:
 
 ### Approval Gates
 
-Approval gates provide human-in-loop checkpoints between stages.
+Approval gates are workflow decision checkpoints for users or delegated agents.
+Agents may approve or deny on the user's behalf within their delegated
+authority, escalating when a decision exceeds that authority or requires the
+user's judgment. The presence of an approval gate does not by itself require
+human intervention, forbid agent approval, or establish a separate
+authorization boundary.
+
+`approve` and `deny` remain model-callable and record a workflow decision
+without independently authenticating the decision-maker or proving delegation;
+authorization remains the responsibility of the host and its policies. Legacy
+history reason strings such as `"Approved by user"` are preserved for
+compatibility and are not authenticated evidence of human participation.
 
 **Configuration:**
 ```yaml
@@ -496,8 +507,8 @@ stages — this stage has produced none yet.
    (after the stage's steps by default; before its first step with
    `when: "before_stage"`)
 2. **Tool returns status:** `paused_for_approval` with session_id and stage_name
-3. **User reviews** → Decides to approve or deny
-4. **User approves/denies:**
+3. **User or delegated agent reviews** → Decides to approve or deny
+4. **User or delegated agent approves/denies:**
    ```bash
    # Approve and continue
    amplifier run "approve recipe session <session-id> stage <stage-name>"
@@ -536,7 +547,7 @@ approval:
 
 | Consideration | Flat Mode | Staged Mode |
 |--------------|-----------|-------------|
-| Human oversight needed? | No | Yes |
+| Review checkpoint needed? | No | Yes (user or delegated agent) |
 | Can pause between phases? | No (only on error) | Yes (approval gates) |
 | Complexity | Simple | More complex |
 | Use case | Automation, development | Production, high-stakes ops |
@@ -544,7 +555,7 @@ approval:
 
 **Migration path:**
 - Start with flat mode for simplicity
-- Upgrade to staged mode when human oversight becomes necessary
+- Upgrade to staged mode when review checkpoints become necessary
 - Version bump: Changing from flat to staged is a breaking change (major version)
 
 ---

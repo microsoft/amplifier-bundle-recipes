@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from amplifier_module_tool_recipes.models import Recipe
 from amplifier_module_tool_recipes.models import Step
 from amplifier_module_tool_recipes.session import SessionManager
@@ -66,6 +68,48 @@ class TestGetProjectSlug:
 
 class TestSessionManager:
     """Tests for SessionManager class."""
+
+    @pytest.mark.parametrize("session_id", ["../outside", "../../outside", "", ".", "\x00"])
+    def test_session_paths_remain_within_root(
+        self, session_manager: SessionManager, temp_dir: Path, session_id: str
+    ):
+        with pytest.raises(ValueError):
+            session_manager.get_session_dir(session_id, temp_dir)
+        with pytest.raises(ValueError):
+            session_manager.load_state(session_id, temp_dir)
+        with pytest.raises(ValueError):
+            session_manager.save_state(session_id, temp_dir, {"unexpected": True})
+
+    def test_absolute_and_symlink_escapes_leave_outside_state_unchanged(
+        self, session_manager: SessionManager, temp_dir: Path, tmp_path: Path
+    ):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        state_path = outside / "state.json"
+        original = b'{"keep":"outside"}\n'
+        state_path.write_bytes(original)
+        sessions_dir = session_manager.get_sessions_dir(temp_dir)
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        (sessions_dir / "linked").symlink_to(outside, target_is_directory=True)
+
+        for identifier in (str(outside), "linked"):
+            with pytest.raises(ValueError):
+                session_manager.load_state(identifier, temp_dir)
+            with pytest.raises(ValueError):
+                session_manager.save_state(identifier, temp_dir, {"unexpected": True})
+            with pytest.raises(ValueError):
+                session_manager.get_steps_log_path(identifier, temp_dir)
+        assert state_path.read_bytes() == original
+
+    @pytest.mark.parametrize("session_id", ["old session.v1", "révision finale", "legacy/nested"])
+    def test_existing_in_root_identifiers_remain_usable(
+        self, session_manager: SessionManager, temp_dir: Path, session_id: str
+    ):
+        directory = session_manager.get_session_dir(session_id, temp_dir)
+        directory.mkdir(parents=True)
+        state = {"session_id": session_id, "context": {"keep": True}}
+        session_manager.save_state(session_id, temp_dir, state)
+        assert session_manager.load_state(session_id, temp_dir) == state
 
     def test_create_session(self, session_manager: SessionManager, sample_recipe: Recipe, temp_dir: Path):
         """create_session should create session directory and return ID."""

@@ -155,7 +155,18 @@ class SessionManager:
     def get_session_dir(self, session_id: str, project_path: Path) -> Path:
         """Get session directory path."""
         sessions_dir = self.get_sessions_dir(project_path)
-        return sessions_dir / session_id
+        if not isinstance(session_id, str) or not session_id or "\x00" in session_id:
+            raise ValueError("Session identifier must name a directory within the session root")
+        session_dir = sessions_dir / session_id
+        try:
+            root = sessions_dir.resolve()
+            resolved = session_dir.resolve()
+            contained = resolved != root and resolved.is_relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            contained = False
+        if not contained:
+            raise ValueError("Session identifier must remain within the session root")
+        return session_dir
 
     def get_steps_log_path(self, session_id: str, project_path: Path) -> Path:
         """Path of this session's append-only per-step run log.

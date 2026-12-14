@@ -385,7 +385,7 @@ class RecipesTool:
 
     @property
     def description(self) -> str:
-        return """Execute multi-step AI agent recipes (workflows). Recipes are declarative YAML specifications with sequential execution and state persistence, agent delegation with context accumulation, automatic checkpointing for resumability, error handling and retry logic, and approval gates for human-in-loop (staged) recipes.
+        return """Execute multi-step AI agent recipes (workflows). Recipes are declarative YAML specifications with sequential execution and state persistence, agent delegation with context accumulation, automatic checkpointing for resumability, error handling and retry logic, and approval gates for user or delegated-agent review (staged recipes).
 
 Operations:
 - execute - run a recipe from a YAML file (recipe_path + optional context).
@@ -441,7 +441,7 @@ recipe_path supports @bundle:path (e.g. @recipes:examples/code-review.yaml)."""
                 },
                 "message": {
                     "type": "string",
-                    "description": "Optional message from the user when approving (e.g., 'merge', 'pr'). Made available to subsequent steps as {{_approval_message}}.",
+                    "description": "Optional message from a user or delegated agent when approving (e.g., 'merge', 'pr'). Made available to subsequent steps as {{_approval_message}}.",
                 },
                 "immediate": {
                     "type": "boolean",
